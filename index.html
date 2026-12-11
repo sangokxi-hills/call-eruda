@@ -313,6 +313,8 @@
   var P_CLS = ["p1", "p2", "p3"];
   var DOTS = ["#2563eb", "#16a34a", "#d97706"];
   var POLL_MS = 5000;
+  var POLL_MS_IDLE = 15000;
+  var ACTIVE_WINDOW_MS = 180000;
 
   var state = { current_idx: 15, cycle_count: 1, updated_at: "", updated_by: "" };
   var filter = "all";
@@ -321,6 +323,13 @@
   var refreshing = false;
   var lastSyncAt = null;
   var useJsonp = false;
+  var lastActiveAt = Date.now();
+
+  function noteActivity() { lastActiveAt = Date.now(); }
+
+  function currentPollMs() {
+    return (Date.now() - lastActiveAt < ACTIVE_WINDOW_MS) ? POLL_MS : POLL_MS_IDLE;
+  }
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -425,8 +434,10 @@
   /* ---------- render ---------- */
   function applyState(st) {
     var idx = parseInt(st.current_idx, 10);
-    if (idx >= 1 && idx <= 100) state.current_idx = idx;
-    var cyc = parseInt(st.cycle_count, 10);
+    if (idx >= 1 && idx <= 100) {
+      if (state.current_idx !== idx) noteActivity();
+      state.current_idx = idx;
+    }    var cyc = parseInt(st.cycle_count, 10);
     if (cyc >= 1) state.cycle_count = cyc;
     state.updated_at = st.updated_at || "";
     state.updated_by = st.updated_by || "";
@@ -513,11 +524,12 @@
   function sync(silent) {
     if (refreshing) return Promise.resolve();
     refreshing = true;
+    lastSyncAt = new Date();
     if (!silent) setSync("wait", "확인 중…");
     return request("get").then(function (st) {
       applyState(st);
       var t = timeText(state.updated_at);
-      setSync("live", "실시간 연결됨 · 마지막 변경 " + (t || "-") + (state.updated_by ? " (" + actionLabel(state.updated_by) + ")" : "") + " · 5초마다 자동 확인");
+      setSync("live", "실시간 연결됨 · 마지막 변경 " + (t || "-") + (state.updated_by ? " (" + actionLabel(state.updated_by) + ")" : "") + " · " + (currentPollMs() === POLL_MS ? "5초" : "15초") + "마다 자동 확인");
       if (lastSyncAt) $("syncDot").title = "마지막 확인 " + lastSyncAt.toLocaleTimeString("ko-KR");
       refreshing = false;
     }).catch(function () {
@@ -539,6 +551,7 @@
   function send(action, extra, okMsg) {
     if (busy) return;
     busy = true;
+    noteActivity();
     var label = $("btnNextLabel");
     var prevLabel = label.textContent;
     label.textContent = "저장 중…";
@@ -614,7 +627,7 @@
   });
 
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") sync(true);
+    if (document.visibilityState === "visible") { noteActivity(); sync(true); }
   });
   window.addEventListener("focus", function () { sync(true); });
   window.addEventListener("online", function () { sync(); });
@@ -625,8 +638,9 @@
   setInterval(function () {
     if (document.visibilityState === "hidden") return;
     if (busy) return;
+    if (lastSyncAt && (Date.now() - lastSyncAt) < currentPollMs()) return;
     sync(true);
-  }, POLL_MS);
+  }, 1000);
 })();
 </script>
 </body>
